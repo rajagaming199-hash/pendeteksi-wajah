@@ -1,0 +1,7 @@
+{
+  "name": "Pendeteksi Wajah - Pengolahan Citra Digital",
+  "description": "Aplikasi pendeteksi wajah real-time menggunakan TensorFlow.js BlazeFace dan webcam.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
