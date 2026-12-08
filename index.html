@@ -2,8 +2,10 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Pendeteksi Wajah - Pengolahan Citra Digital</title>
   <style>
+    *, *::before, *::after { box-sizing: border-box; }
     body {
       font-family: Arial, sans-serif;
       background-color: #121212;
@@ -11,18 +13,31 @@
       text-align: center;
       margin: 0;
       padding: 20px;
+      overflow-x: hidden;
     }
-    .container { max-width: 760px; margin: auto; }
+    .container { width: 100%; max-width: 760px; margin: auto; }
+    h2 {
+      font-size: clamp(1.2rem, 4.8vw, 1.65rem);
+      margin: 4px 0 6px;
+    }
+    .subtitle {
+      font-size: clamp(0.85rem, 3.2vw, 1rem);
+      color: #cfd8dc;
+      margin: 0 0 12px;
+    }
     .video-box {
       position: relative;
-      display: inline-block;
-      margin-top: 15px;
+      display: block;
+      width: 100%;
+      max-width: 640px;
+      aspect-ratio: 4 / 3;
+      margin: 15px auto 0;
       border: 2px solid #00e676;
       border-radius: 8px;
       overflow: hidden;
       background: #000;
     }
-    video, canvas { display: block; width: 640px; height: 480px; }
+    video, canvas { display: block; width: 100%; height: 100%; }
     canvas { position: absolute; top: 0; left: 0; }
     .controls {
       margin-top: 15px;
@@ -39,6 +54,7 @@
       border: none;
       border-radius: 5px;
       font-weight: bold;
+      touch-action: manipulation;
     }
     button:disabled, select:disabled {
       opacity: 0.55;
@@ -72,6 +88,7 @@
       display: none;
       text-align: left;
       margin: 18px auto 0;
+      width: 100%;
       max-width: 640px;
       background: #1e1e1e;
       border: 1px solid #333;
@@ -96,6 +113,27 @@
       line-height: 1.5;
       color: #e0e0e0;
     }
+    @media (max-width: 640px) {
+      body { padding: 12px; }
+      .controls {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .controls #btnCamera,
+      .controls #filterSelect,
+      .controls .btn-download {
+        grid-column: 1 / -1;
+      }
+      button, select {
+        width: 100%;
+        min-height: 44px;
+        padding: 10px 12px;
+        font-size: 13.5px;
+      }
+      .stats { font-size: 17px; }
+      .python-status { font-size: 12px; }
+    }
   </style>
   <!-- Library deteksi wajah super ringan -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
@@ -106,7 +144,7 @@
 <body>
   <div class="container">
     <h2>Sistem Pendeteksi Wajah (Real-Time)</h2>
-    <p>Tugas Pengolahan Citra Digital (Python NumPy + BlazeFace)</p>
+    <p class="subtitle">Tugas Pengolahan Citra Digital (Python NumPy + BlazeFace)</p>
 
     <div class="controls">
       <button id="btnCamera" class="btn-start" onclick="toggleKamera()">Nyalakan Kamera</button>
@@ -142,6 +180,7 @@
   </div>
 
   <script>
+    const videoContainer = document.getElementById('videoContainer');
     const video = document.getElementById('webcam');
     const canvas = document.getElementById('canvas');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -383,6 +422,9 @@ cv2.destroyAllWindows()
             model = await blazeface.load();
           }
           statusText.innerText = "Mendeteksi wajah pada gambar...";
+          canvas.width = 640;
+          canvas.height = 480;
+          videoContainer.style.aspectRatio = '4 / 3';
           isImageFlipped = false;
           updateFlipButtonLabel();
           drawImageAspectFit(offscreenCtx, img, offscreenCanvas.width, offscreenCanvas.height);
@@ -522,7 +564,7 @@ cv2.destroyAllWindows()
 
         statusText.innerText = "Menyalakan kamera...";
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: 640, height: 480 },
+          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
           audio: false
         });
         video.srcObject = stream;
@@ -533,6 +575,11 @@ cv2.destroyAllWindows()
 
         video.onloadeddata = () => {
           if (isCameraOn) {
+            const vw = video.videoWidth || 640;
+            const vh = video.videoHeight || 480;
+            canvas.width = vw;
+            canvas.height = vh;
+            videoContainer.style.aspectRatio = `${vw} / ${vh}`;
             updateSaveButtonState();
             deteksiWajah();
           }
@@ -558,6 +605,9 @@ cv2.destroyAllWindows()
       }
       video.onloadeddata = null;
       video.srcObject = null;
+      canvas.width = 640;
+      canvas.height = 480;
+      videoContainer.style.aspectRatio = '4 / 3';
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       statusText.innerText = "Status: Kamera dimatikan.";
       btnCamera.innerText = "Nyalakan Kamera";

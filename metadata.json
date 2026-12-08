@@ -3,5 +3,8 @@
   "description": "Aplikasi pendeteksi wajah real-time menggunakan TensorFlow.js BlazeFace dan webcam.",
   "requestFramePermissions": [
     "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]
 }
