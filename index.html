@@ -62,6 +62,7 @@
     }
     .btn-start { background-color: #00e676; color: #000; }
     .btn-stop { background-color: #ff1744; color: #fff; }
+    .btn-switch { background-color: #5c6bc0; color: #fff; }
     .btn-upload { background-color: #00bcd4; color: #000; }
     .btn-save { background-color: #26a69a; color: #fff; }
     .btn-flip { background-color: #ff9100; color: #000; }
@@ -121,8 +122,7 @@
         gap: 8px;
       }
       .controls #btnCamera,
-      .controls #filterSelect,
-      .controls .btn-download {
+      .controls #filterSelect {
         grid-column: 1 / -1;
       }
       button, select {
@@ -148,6 +148,8 @@
 
     <div class="controls">
       <button id="btnCamera" class="btn-start" onclick="toggleKamera()">Nyalakan Kamera</button>
+      <button id="btnSwitchCam" class="btn-switch" onclick="gantiKamera()">Kamera: Depan</button>
+      <button class="btn-flip" onclick="toggleFlip()">Flip Horizontal: ON</button>
       <button id="btnUpload" class="btn-upload" onclick="pilihGambar()">Upload Gambar</button>
       <input type="file" id="imageInput" accept="image/*" style="display: none;" onchange="handleUploadGambar(event)">
       <button id="btnSave" class="btn-save" onclick="simpanGambar()" disabled>Simpan Gambar</button>
@@ -158,7 +160,6 @@
         <option value="threshold">Filter Python: Biner (Thresholding)</option>
         <option value="invert">Filter Python: Negatif Citra</option>
       </select>
-      <button class="btn-flip" onclick="toggleFlip()">Flip Horizontal: ON</button>
       <button class="btn-code" onclick="toggleKodePython()">Lihat Kode Python</button>
       <button class="btn-download" onclick="unduhScriptPython()">Unduh .py (OpenCV)</button>
     </div>
@@ -187,6 +188,7 @@
     const statusText = document.getElementById('statusText');
     const pythonStatus = document.getElementById('pythonStatus');
     const btnCamera = document.getElementById('btnCamera');
+    const btnSwitchCam = document.getElementById('btnSwitchCam');
     const btnUpload = document.getElementById('btnUpload');
     const btnSave = document.getElementById('btnSave');
     const imageInput = document.getElementById('imageInput');
@@ -203,6 +205,7 @@
     let stream = null;
     let animationId = null;
     let isCameraOn = false;
+    let facingMode = 'user';
     let isFlipped = true;
     let isImageFlipped = false;
     let filterMode = 'normal';
@@ -541,6 +544,39 @@ cv2.destroyAllWindows()
       });
     }
 
+    async function getCameraStream(mode) {
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { exact: mode }, width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+      } catch (err) {
+        return await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: mode }, width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+      }
+    }
+
+    async function gantiKamera() {
+      facingMode = facingMode === 'user' ? 'environment' : 'user';
+      btnSwitchCam.innerText = facingMode === 'user' ? "Kamera: Depan" : "Kamera: Belakang";
+
+      // Kamera depan default flip non-mirror (ON), kamera belakang normal (OFF)
+      isFlipped = facingMode === 'user';
+      if (isFlipped) {
+        video.classList.add('flipped');
+      } else {
+        video.classList.remove('flipped');
+      }
+      updateFlipButtonLabel();
+
+      if (isCameraOn) {
+        matikanKamera();
+        await mulaiKamera();
+      }
+    }
+
     function toggleKamera() {
       if (isCameraOn) {
         matikanKamera();
@@ -551,6 +587,7 @@ cv2.destroyAllWindows()
 
     async function mulaiKamera() {
       btnCamera.disabled = true;
+      btnSwitchCam.disabled = true;
       uploadedImage = null;
       cachedImagePredictions = [];
       updateFlipButtonLabel();
@@ -563,10 +600,7 @@ cv2.destroyAllWindows()
         }
 
         statusText.innerText = "Menyalakan kamera...";
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
-          audio: false
-        });
+        stream = await getCameraStream(facingMode);
         video.srcObject = stream;
         isCameraOn = true;
         btnCamera.innerText = "Matikan Kamera";
@@ -590,6 +624,7 @@ cv2.destroyAllWindows()
         statusText.innerText = "Status: Gagal mengakses kamera.";
       } finally {
         btnCamera.disabled = false;
+        btnSwitchCam.disabled = false;
       }
     }
 
