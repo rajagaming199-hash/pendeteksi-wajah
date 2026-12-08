@@ -12,7 +12,7 @@
       margin: 0;
       padding: 20px;
     }
-    .container { max-width: 720px; margin: auto; }
+    .container { max-width: 760px; margin: auto; }
     .video-box {
       position: relative;
       display: inline-block;
@@ -24,107 +24,578 @@
     }
     video, canvas { display: block; width: 640px; height: 480px; }
     canvas { position: absolute; top: 0; left: 0; }
-    .controls { margin-top: 15px; }
-    button {
-      padding: 10px 18px;
+    .controls {
+      margin-top: 15px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+    }
+    button, select {
+      padding: 10px 16px;
       font-size: 14px;
-      margin: 5px;
       cursor: pointer;
       border: none;
       border-radius: 5px;
       font-weight: bold;
     }
+    button:disabled, select:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
     .btn-start { background-color: #00e676; color: #000; }
-    .btn-gray { background-color: #2979ff; color: #fff; }
+    .btn-stop { background-color: #ff1744; color: #fff; }
+    .btn-upload { background-color: #00bcd4; color: #000; }
+    .btn-save { background-color: #26a69a; color: #fff; }
+    .btn-flip { background-color: #ff9100; color: #000; }
+    .btn-code { background-color: #37474f; color: #fff; }
+    .btn-download { background-color: #7c4dff; color: #fff; }
+    .select-filter {
+      background-color: #2979ff;
+      color: #fff;
+      outline: none;
+    }
     .stats {
       margin-top: 15px;
       font-size: 20px;
       font-weight: bold;
       color: #00e676;
     }
-    .grayscale { filter: grayscale(100%); }
+    .python-status {
+      margin-top: 8px;
+      font-size: 13px;
+      color: #b0bec5;
+    }
+    .flipped { transform: scaleX(-1); }
+    .code-panel {
+      display: none;
+      text-align: left;
+      margin: 18px auto 0;
+      max-width: 640px;
+      background: #1e1e1e;
+      border: 1px solid #333;
+      border-radius: 8px;
+      padding: 14px;
+    }
+    .code-panel.open { display: block; }
+    .code-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      font-size: 14px;
+      font-weight: bold;
+      color: #00e676;
+    }
+    pre {
+      margin: 0;
+      overflow-x: auto;
+      font-family: Consolas, Monaco, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      color: #e0e0e0;
+    }
   </style>
   <!-- Library deteksi wajah super ringan -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/blazeface"></script>
+  <!-- Runtime Python (Pyodide WebAssembly) -->
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
 </head>
 <body>
   <div class="container">
     <h2>Sistem Pendeteksi Wajah (Real-Time)</h2>
-    <p>Tugas Pengolahan Citra Digital</p>
+    <p>Tugas Pengolahan Citra Digital (Python NumPy + BlazeFace)</p>
 
     <div class="controls">
-      <button class="btn-start" onclick="mulaiKamera()">Nyalakan Kamera</button>
-      <button class="btn-gray" onclick="toggleGrayscale()">Mode Grayscale: OFF</button>
+      <button id="btnCamera" class="btn-start" onclick="toggleKamera()">Nyalakan Kamera</button>
+      <button id="btnUpload" class="btn-upload" onclick="pilihGambar()">Upload Gambar</button>
+      <input type="file" id="imageInput" accept="image/*" style="display: none;" onchange="handleUploadGambar(event)">
+      <button id="btnSave" class="btn-save" onclick="simpanGambar()" disabled>Simpan Gambar</button>
+      <select id="filterSelect" class="select-filter" onchange="ubahFilter()" disabled>
+        <option value="normal">Filter Python: Normal (RGB)</option>
+        <option value="grayscale">Filter Python: Grayscale (Luminance)</option>
+        <option value="sobel">Filter Python: Deteksi Tepi (Sobel)</option>
+        <option value="threshold">Filter Python: Biner (Thresholding)</option>
+        <option value="invert">Filter Python: Negatif Citra</option>
+      </select>
+      <button class="btn-flip" onclick="toggleFlip()">Flip Horizontal: ON</button>
+      <button class="btn-code" onclick="toggleKodePython()">Lihat Kode Python</button>
+      <button class="btn-download" onclick="unduhScriptPython()">Unduh .py (OpenCV)</button>
     </div>
 
     <div class="stats" id="statusText">Status: Menunggu kamera dinyalakan...</div>
+    <div class="python-status" id="pythonStatus">Runtime Python (Pyodide + NumPy): Memuat...</div>
 
     <div class="video-box" id="videoContainer">
-      <video id="webcam" autoplay playsinline width="640" height="480"></video>
+      <video id="webcam" class="flipped" autoplay playsinline width="640" height="480"></video>
       <canvas id="canvas" width="640" height="480"></canvas>
+    </div>
+
+    <div class="code-panel" id="codePanel">
+      <div class="code-header">
+        <span>Kode Python Aktif (Berjalan di Browser via Pyodide + NumPy)</span>
+      </div>
+      <pre id="pythonCodePreview"></pre>
     </div>
   </div>
 
   <script>
     const video = document.getElementById('webcam');
     const canvas = document.getElementById('canvas');
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const statusText = document.getElementById('statusText');
-    let model;
-    let isGray = false;
+    const pythonStatus = document.getElementById('pythonStatus');
+    const btnCamera = document.getElementById('btnCamera');
+    const btnUpload = document.getElementById('btnUpload');
+    const btnSave = document.getElementById('btnSave');
+    const imageInput = document.getElementById('imageInput');
+    const filterSelect = document.getElementById('filterSelect');
+    const codePanel = document.getElementById('codePanel');
+    const pythonCodePreview = document.getElementById('pythonCodePreview');
 
-    function toggleGrayscale() {
-      isGray = !isGray;
-      const container = document.getElementById('videoContainer');
-      const btn = document.querySelector('.btn-gray');
-      if (isGray) {
-        container.classList.add('grayscale');
-        btn.innerText = "Mode Grayscale: ON";
-      } else {
-        container.classList.remove('grayscale');
-        btn.innerText = "Mode Grayscale: OFF";
+    const offscreenCanvas = document.createElement('canvas');
+    offscreenCanvas.width = canvas.width;
+    offscreenCanvas.height = canvas.height;
+    const offscreenCtx = offscreenCanvas.getContext('2d', { willReadFrequently: true });
+
+    let model;
+    let stream = null;
+    let animationId = null;
+    let isCameraOn = false;
+    let isFlipped = true;
+    let isImageFlipped = false;
+    let filterMode = 'normal';
+
+    let uploadedImage = null;
+    let cachedImagePredictions = [];
+
+    let pyodide = null;
+    let pyProcessFn = null;
+    let isPythonReady = false;
+
+    const PYTHON_IMAGE_PROCESSING_CODE = `import numpy as np
+
+def proses_citra_python(js_pixels, width, height, mode):
+    # Konversi buffer RGBA dari canvas ke array NumPy (Height, Width, 4)
+    raw = np.asarray(js_pixels.to_py(), dtype=np.uint8)
+    img = raw.reshape((height, width, 4)).copy()
+
+    if mode == "grayscale":
+        # Luminance: Y = 0.299R + 0.587G + 0.114B
+        gray = (
+            0.299 * img[:, :, 0]
+            + 0.587 * img[:, :, 1]
+            + 0.114 * img[:, :, 2]
+        ).astype(np.uint8)
+        img[:, :, 0] = gray
+        img[:, :, 1] = gray
+        img[:, :, 2] = gray
+
+    elif mode == "sobel":
+        # Deteksi Tepi (Edge Detection) menggunakan operator Sobel 3x3
+        gray = (
+            0.299 * img[:, :, 0]
+            + 0.587 * img[:, :, 1]
+            + 0.114 * img[:, :, 2]
+        ).astype(np.float32)
+        gx = (
+            -gray[:-2, :-2] + gray[:-2, 2:]
+            - 2.0 * gray[1:-1, :-2] + 2.0 * gray[1:-1, 2:]
+            - gray[2:, :-2] + gray[2:, 2:]
+        )
+        gy = (
+            -gray[:-2, :-2] - 2.0 * gray[:-2, 1:-1] - gray[:-2, 2:]
+            + gray[2:, :-2] + 2.0 * gray[2:, 1:-1] + gray[2:, 2:]
+        )
+        mag = np.clip(np.sqrt(gx * gx + gy * gy), 0, 255).astype(np.uint8)
+        out = np.zeros((height, width), dtype=np.uint8)
+        out[1:-1, 1:-1] = mag
+        img[:, :, 0] = out
+        img[:, :, 1] = out
+        img[:, :, 2] = out
+
+    elif mode == "threshold":
+        # Binerisasi / Thresholding (T = 128)
+        gray = (
+            0.299 * img[:, :, 0]
+            + 0.587 * img[:, :, 1]
+            + 0.114 * img[:, :, 2]
+        )
+        binary = np.where(gray >= 128, 255, 0).astype(np.uint8)
+        img[:, :, 0] = binary
+        img[:, :, 1] = binary
+        img[:, :, 2] = binary
+
+    elif mode == "invert":
+        # Negatif Citra: 255 - nilai piksel RGB
+        img[:, :, :3] = 255 - img[:, :, :3]
+
+    return img.ravel().tobytes()`;
+
+    pythonCodePreview.textContent = PYTHON_IMAGE_PROCESSING_CODE;
+
+    async function initPython() {
+      try {
+        pythonStatus.innerText = "Runtime Python (Pyodide): Menginisialisasi...";
+        pyodide = await loadPyodide();
+        pythonStatus.innerText = "Runtime Python (Pyodide): Memuat NumPy...";
+        await pyodide.loadPackage("numpy");
+        await pyodide.runPythonAsync(PYTHON_IMAGE_PROCESSING_CODE);
+        pyProcessFn = pyodide.globals.get("proses_citra_python");
+        isPythonReady = true;
+        filterSelect.disabled = false;
+        pythonStatus.innerText = "Runtime Python (Pyodide + NumPy): Siap digunakan";
+        pythonStatus.style.color = "#00e676";
+        if (uploadedImage && !isCameraOn) {
+          renderUploadedImage();
+        }
+      } catch (err) {
+        pythonStatus.innerText = "Runtime Python gagal dimuat. Mode RGB tetap berjalan.";
+        pythonStatus.style.color = "#ff5252";
       }
     }
 
-    async function mulaiKamera() {
-      statusText.innerText = "Memuat model deteksi wajah...";
-      model = await blazeface.load();
+    initPython();
 
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: 640, height: 480 },
-        audio: false
-      });
-      video.srcObject = stream;
-
-      video.onloadeddata = () => {
-        deteksiWajah();
-      };
+    function ubahFilter() {
+      filterMode = filterSelect.value;
+      if (uploadedImage && !isCameraOn) {
+        renderUploadedImage();
+      }
     }
 
-    async function deteksiWajah() {
-      const predictions = await model.estimateFaces(video, false);
+    function updateFlipButtonLabel() {
+      const btn = document.querySelector('.btn-flip');
+      const activeFlip = (uploadedImage && !isCameraOn) ? isImageFlipped : isFlipped;
+      btn.innerText = activeFlip ? "Flip Horizontal: ON" : "Flip Horizontal: OFF";
+    }
+
+    function toggleFlip() {
+      if (uploadedImage && !isCameraOn) {
+        isImageFlipped = !isImageFlipped;
+        updateFlipButtonLabel();
+        renderUploadedImage();
+        return;
+      }
+
+      isFlipped = !isFlipped;
+      if (isFlipped) {
+        video.classList.add('flipped');
+      } else {
+        video.classList.remove('flipped');
+      }
+      updateFlipButtonLabel();
+    }
+
+    function toggleKodePython() {
+      codePanel.classList.toggle('open');
+      const btn = document.querySelector('.btn-code');
+      btn.innerText = codePanel.classList.contains('open') ? "Sembunyikan Kode Python" : "Lihat Kode Python";
+    }
+
+    function unduhScriptPython() {
+      const script = `import cv2
+import numpy as np
+
+# Load Haar Cascade untuk deteksi wajah
+face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+cap = cv2.VideoCapture(0)
+mode = "normal"  # tekan 1: normal, 2: grayscale, 3: sobel, 4: threshold, 5: invert, q: keluar
+
+while True:
+    ret, frame = cap.read()
+    if not ret:
+        break
+
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    faces = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(40, 40))
+
+    if mode == "grayscale":
+        output = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+    elif mode == "sobel":
+        gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+        gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+        mag = np.clip(np.sqrt(gx**2 + gy**2), 0, 255).astype(np.uint8)
+        output = cv2.cvtColor(mag, cv2.COLOR_GRAY2BGR)
+    elif mode == "threshold":
+        _, binary = cv2.threshold(gray, 128, 255, cv2.THRESH_BINARY)
+        output = cv2.cvtColor(binary, cv2.COLOR_GRAY2BGR)
+    elif mode == "invert":
+        output = 255 - frame
+    else:
+        output = frame.copy()
+
+    for idx, (x, y, w, h) in enumerate(faces, start=1):
+        cv2.rectangle(output, (x, y), (x + w, y + h), (118, 230, 0), 3)
+        cv2.putText(output, f"Wajah #{idx}", (x, y - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (118, 230, 0), 2)
+
+    cv2.imshow("Pendeteksi Wajah - Pengolahan Citra Digital (Python)", output)
+    key = cv2.waitKey(1) & 0xFF
+    if key == ord("1"):
+        mode = "normal"
+    elif key == ord("2"):
+        mode = "grayscale"
+    elif key == ord("3"):
+        mode = "sobel"
+    elif key == ord("4"):
+        mode = "threshold"
+    elif key == ord("5"):
+        mode = "invert"
+    elif key == ord("q"):
+        break
+
+cap.release()
+cv2.destroyAllWindows()
+`;
+      const blob = new Blob([script], { type: "text/x-python" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "pendeteksi_wajah.py";
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function pilihGambar() {
+      imageInput.click();
+    }
+
+    function handleUploadGambar(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+
+      if (isCameraOn) {
+        matikanKamera();
+      }
+
+      const objectUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = async () => {
+        URL.revokeObjectURL(objectUrl);
+        uploadedImage = img;
+        btnUpload.disabled = true;
+        btnCamera.disabled = true;
+        try {
+          if (!model) {
+            statusText.innerText = "Memuat model deteksi wajah...";
+            model = await blazeface.load();
+          }
+          statusText.innerText = "Mendeteksi wajah pada gambar...";
+          isImageFlipped = false;
+          updateFlipButtonLabel();
+          drawImageAspectFit(offscreenCtx, img, offscreenCanvas.width, offscreenCanvas.height);
+          cachedImagePredictions = await model.estimateFaces(offscreenCanvas, false);
+          renderUploadedImage();
+        } catch (err) {
+          statusText.innerText = "Status: Gagal memproses gambar.";
+        } finally {
+          btnUpload.disabled = false;
+          btnCamera.disabled = false;
+          imageInput.value = '';
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        statusText.innerText = "Status: File gambar tidak valid.";
+        imageInput.value = '';
+      };
+      img.src = objectUrl;
+    }
+
+    function drawImageAspectFit(targetCtx, img, width, height) {
+      targetCtx.fillStyle = '#000';
+      targetCtx.fillRect(0, 0, width, height);
+      const scale = Math.min(width / img.naturalWidth, height / img.naturalHeight);
+      const drawW = Math.round(img.naturalWidth * scale);
+      const drawH = Math.round(img.naturalHeight * scale);
+      const offsetX = Math.round((width - drawW) / 2);
+      const offsetY = Math.round((height - drawH) / 2);
+      targetCtx.drawImage(img, offsetX, offsetY, drawW, drawH);
+    }
+
+    function renderUploadedImage() {
+      if (!uploadedImage) return;
+
       ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.save();
+      if (isImageFlipped) {
+        ctx.translate(canvas.width, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(offscreenCanvas, 0, 0, canvas.width, canvas.height);
+      ctx.restore();
 
-      statusText.innerText = `Jumlah Wajah Terdeteksi: ${predictions.length}`;
+      if (filterMode !== 'normal' && isPythonReady && pyProcessFn) {
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const pyBytes = pyProcessFn(imgData.data, canvas.width, canvas.height, filterMode);
+        const processed = pyBytes.toJs();
+        pyBytes.destroy();
+        imgData.data.set(processed);
+        ctx.putImageData(imgData, 0, 0);
+      }
 
+      statusText.innerText = `Jumlah Wajah Terdeteksi (Gambar): ${cachedImagePredictions.length}`;
+      gambarKotakWajah(cachedImagePredictions, isImageFlipped);
+      updateSaveButtonState();
+    }
+
+    function updateSaveButtonState() {
+      btnSave.disabled = !(isCameraOn || uploadedImage);
+    }
+
+    function simpanGambar() {
+      if (!isCameraOn && !uploadedImage) return;
+
+      const exportCanvas = document.createElement('canvas');
+      exportCanvas.width = canvas.width;
+      exportCanvas.height = canvas.height;
+      const exportCtx = exportCanvas.getContext('2d');
+
+      exportCtx.fillStyle = '#000';
+      exportCtx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+
+      if (isCameraOn && (filterMode === 'normal' || !isPythonReady)) {
+        exportCtx.save();
+        if (isFlipped) {
+          exportCtx.translate(exportCanvas.width, 0);
+          exportCtx.scale(-1, 1);
+        }
+        exportCtx.drawImage(video, 0, 0, exportCanvas.width, exportCanvas.height);
+        exportCtx.restore();
+      }
+
+      exportCtx.drawImage(canvas, 0, 0);
+
+      exportCanvas.toBlob((blob) => {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        const sumber = isCameraOn ? 'kamera' : 'gambar';
+        a.download = `hasil-deteksi-${sumber}-${filterMode}-${Date.now()}.png`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }, 'image/png');
+    }
+
+    function gambarKotakWajah(predictions, flipHorizontal) {
       predictions.forEach((pred, index) => {
         const start = pred.topLeft;
         const end = pred.bottomRight;
         const size = [end[0] - start[0], end[1] - start[1]];
+        const x = flipHorizontal ? canvas.width - end[0] : start[0];
 
         // Gambar kotak deteksi
         ctx.strokeStyle = "#00e676";
         ctx.lineWidth = 3;
-        ctx.strokeRect(start[0], start[1], size[0], size[1]);
+        ctx.strokeRect(x, start[1], size[0], size[1]);
 
         // Label teks
         ctx.fillStyle = "#00e676";
         ctx.font = "bold 16px Arial";
-        ctx.fillText(`Wajah #${index + 1}`, start[0], start[1] - 8);
+        ctx.fillText(`Wajah #${index + 1}`, x, start[1] - 8);
       });
+    }
 
-      requestAnimationFrame(deteksiWajah);
+    function toggleKamera() {
+      if (isCameraOn) {
+        matikanKamera();
+      } else {
+        mulaiKamera();
+      }
+    }
+
+    async function mulaiKamera() {
+      btnCamera.disabled = true;
+      uploadedImage = null;
+      cachedImagePredictions = [];
+      updateFlipButtonLabel();
+      updateSaveButtonState();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      try {
+        if (!model) {
+          statusText.innerText = "Memuat model deteksi wajah...";
+          model = await blazeface.load();
+        }
+
+        statusText.innerText = "Menyalakan kamera...";
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: 640, height: 480 },
+          audio: false
+        });
+        video.srcObject = stream;
+        isCameraOn = true;
+        btnCamera.innerText = "Matikan Kamera";
+        btnCamera.classList.remove('btn-start');
+        btnCamera.classList.add('btn-stop');
+
+        video.onloadeddata = () => {
+          if (isCameraOn) {
+            updateSaveButtonState();
+            deteksiWajah();
+          }
+        };
+      } catch (err) {
+        isCameraOn = false;
+        updateSaveButtonState();
+        statusText.innerText = "Status: Gagal mengakses kamera.";
+      } finally {
+        btnCamera.disabled = false;
+      }
+    }
+
+    function matikanKamera() {
+      isCameraOn = false;
+      if (animationId !== null) {
+        cancelAnimationFrame(animationId);
+        animationId = null;
+      }
+      if (stream) {
+        stream.getTracks().forEach(track => track.stop());
+        stream = null;
+      }
+      video.onloadeddata = null;
+      video.srcObject = null;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      statusText.innerText = "Status: Kamera dimatikan.";
+      btnCamera.innerText = "Nyalakan Kamera";
+      btnCamera.classList.remove('btn-stop');
+      btnCamera.classList.add('btn-start');
+      updateSaveButtonState();
+    }
+
+    async function deteksiWajah() {
+      if (!isCameraOn || video.readyState < 2) return;
+
+      const predictions = await model.estimateFaces(video, false);
+      if (!isCameraOn) return;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Jika filter Python aktif, proses piksel frame secara real-time di Python (NumPy)
+      if (filterMode !== 'normal' && isPythonReady && pyProcessFn) {
+        ctx.save();
+        if (isFlipped) {
+          ctx.translate(canvas.width, 0);
+          ctx.scale(-1, 1);
+        }
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        ctx.restore();
+
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const pyBytes = pyProcessFn(imgData.data, canvas.width, canvas.height, filterMode);
+        const processed = pyBytes.toJs();
+        pyBytes.destroy();
+        imgData.data.set(processed);
+        ctx.putImageData(imgData, 0, 0);
+      }
+
+      statusText.innerText = `Jumlah Wajah Terdeteksi: ${predictions.length}`;
+      gambarKotakWajah(predictions, isFlipped);
+
+      animationId = requestAnimationFrame(deteksiWajah);
     }
   </script>
 </body>
